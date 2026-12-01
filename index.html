@@ -2718,6 +2718,15 @@ async function actionUpdateMemberProfile(memberId, foot, positions, skill) {
   return true;
 }
 
+async function actionSetSkill(memberId, skill) {
+  if (!isAdmin()) { alert('운영자만 가능해요.'); return false; }
+  const { error } = await sb.rpc('set_member_skill', { p_id: memberId, p_rating: skill });
+  if (error) { alert('레벨 저장 실패: ' + error.message); return false; }
+  await loadAll();
+  render();
+  return true;
+}
+
 function memberHasIncompleteProfile(m) {
   if (!m) return false;
   if (!m.dominant_foot) return true;
@@ -2765,7 +2774,10 @@ function renderProfileReminder() {
 }
 
 function showProfileModal(memberId, opts) {
-  const m = state.members.find(x => x.id === memberId);
+  let m = state.members.find(x => x.id === memberId);
+  // 후보는 운영자가 레벨만 정함
+  const skillOnly = !m;
+  if (!m) m = isAdmin() ? state.candidates.find(x => x.id === memberId) : null;
   if (!m) return;
   let foot = m.dominant_foot || null;
   let skill = Number.isInteger(m.skill_rating) ? m.skill_rating : null;
@@ -2788,15 +2800,15 @@ function showProfileModal(memberId, opts) {
           팀 짤 때 쓰는 정보예요. 빠르게 골라주세요.
         </div>
       ` : ''}
-      <h3>${escapeHtml(m.name)} 프로필</h3>
+      <h3>${escapeHtml(m.name)} ${skillOnly ? '레벨 (후보)' : '프로필'}</h3>
 
-      <div class="profile-section">
+      ${skillOnly ? '' : `<div class="profile-section">
         <label class="profile-label">주발</label>
         <div class="seg-row" data-seg-radio="foot">
           ${FOOT_KEYS.map(k => renderSegBtn(k, FOOT_LABELS[k], foot, 'foot')).join('')}
           <button type="button" class="seg-btn seg-clear" data-seg-clear="foot">미설정</button>
         </div>
-      </div>
+      </div>`}
 
       ${isAdmin() ? `
       <div class="profile-section">
@@ -2808,12 +2820,12 @@ function showProfileModal(memberId, opts) {
       </div>
       ` : ''}
 
-      <div class="profile-section">
+      ${skillOnly ? '' : `<div class="profile-section">
         <label class="profile-label">선호 포지션 <span class="profile-hint">중복 선택 가능</span></label>
         <div class="seg-row" data-seg-multi="positions">
           ${POSITION_KEYS.map(k => renderSegBtn(k, POSITION_LABELS[k], positions, 'positions')).join('')}
         </div>
-      </div>
+      </div>`}
 
       <div class="profile-modal-actions">
         <button class="btn btn-primary" data-profile-save>저장</button>
@@ -2875,7 +2887,8 @@ function showProfileModal(memberId, opts) {
   modal.querySelector('[data-profile-save]').addEventListener('click', async () => {
     haptic();
     modal.remove();
-    await actionUpdateMemberProfile(memberId, foot, positions, isAdmin() ? skill : undefined);
+    if (skillOnly) await actionSetSkill(memberId, skill);
+    else await actionUpdateMemberProfile(memberId, foot, positions, isAdmin() ? skill : undefined);
   });
 }
 
@@ -4670,6 +4683,11 @@ function renderMembers() {
           <span>${escapeHtml(c.name)}</span>
           ${c.phone ? `<span class="phone-sub">${formatPhone(c.phone)}</span>` : ''}
         </div>
+        ${isAdmin() ? `
+          <div class="profile-badges">
+            <button class="profile-badge ${Number.isInteger(c.skill_rating) ? '' : 'unset'}" data-profile-edit="${c.id}">📊 ${Number.isInteger(c.skill_rating) ? `Lv.${c.skill_rating}` : '미설정'}</button>
+          </div>
+        ` : ''}
         <div class="meta">${c.joined || ''} 등록 · 후보</div>
         ${isAdmin() ? `
           <div class="member-card-actions cols-3">
