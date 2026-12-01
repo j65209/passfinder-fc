@@ -2319,7 +2319,28 @@
 // 2026-12-01 클라우드 슈파베이스 → 맥미니 저장소(passfinder 칸)로 옮김
 const SUPABASE_URL = 'https://db.beaduniverse.kr';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzk2MDg0Mjk1LCJleHAiOjE5NTM3NjQyOTV9.3kjk4GYxudPs3rhPbu2nwjO6fTICYRXCfYgOSMu1b7o';
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'passfinder' } });
+// 구경용 화면(?demo): 핀 없이 바로 조회 전용. 실제 저장소는 열지 않고 demo-data.json(이름 · 연락처 · 계좌를 바꾼 사본)만 읽는다.
+const DEMO = new URLSearchParams(location.search).has('demo');
+function makeDemoClient() {
+  // 어떤 저장 · 조회도 실제 서버로 나가지 않는 빈 통로
+  const res = Promise.resolve({ data: null, error: null });
+  const chain = new Proxy(function () {}, {
+    get(_, k) {
+      if (k === 'then') return res.then.bind(res);
+      if (k === 'catch') return res.catch.bind(res);
+      if (k === 'finally') return res.finally.bind(res);
+      return () => chain;
+    },
+    apply() { return chain; }
+  });
+  return { from: () => chain, rpc: () => chain, channel: () => chain, removeChannel() {} };
+}
+async function loadDemoData() {
+  const r = await fetch('demo-data.json', { cache: 'no-cache' });
+  const d = await r.json();
+  return ['members', 'matches', 'attendance', 'payments', 'guests', 'config'].map(k => ({ data: d[k] || [] }));
+}
+const sb = DEMO ? makeDemoClient() : window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'passfinder' } });
 
 // ========== STATE ==========
 let state = {
@@ -2434,6 +2455,11 @@ function loginVisitor(pin) {
 }
 
 async function checkSession() {
+  // 0. 구경용 화면: 핀 없이 조회 전용 (기기에 로그인 흔적을 남기지 않음)
+  if (DEMO) {
+    state.user = { role: 'visitor', id: null, name: '구경 중' };
+    return true;
+  }
   // 1. 운영자 세션
   if (localStorage.getItem('pf_admin') === '1') {
     state.user = { role: 'admin', id: null, name: '운영자' };
@@ -2470,7 +2496,7 @@ function logout() {
 
 // ========== DATA ==========
 async function loadAll() {
-  const [members, matches, attendance, payments, guests, config] = await Promise.all([
+  const [members, matches, attendance, payments, guests, config] = DEMO ? await loadDemoData() : await Promise.all([
     sb.from('members_public').select('*').order('joined'),
     sb.from('matches').select('*').order('match_date'),
     sb.from('attendance').select('*'),
@@ -3805,7 +3831,7 @@ function render() {
     ub.innerHTML = `
       <span class="user-name">${state.user.name}</span>
       ${isAdmin() ? '<span class="admin-mark">ADMIN</span>' : ''}
-      <button class="logout-btn" onclick="logout()">로그아웃</button>
+      ${DEMO ? '<span class="admin-mark">구경용 · 예시 이름</span>' : '<button class="logout-btn" onclick="logout()">로그아웃</button>'}
     `;
   }
 
