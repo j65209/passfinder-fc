@@ -2316,9 +2316,10 @@
 // 패스파인더 FC - Supabase 연동 + 권한 분리 버전
 // =============================================================
 
-const SUPABASE_URL = 'https://dedjxhuhxqzcigisnmvf.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_Qcwd-7qY0NKMs4aob2vwGw_HB8vhv_d';
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// 2026-12-01 클라우드 슈파베이스 → 맥미니 저장소(passfinder 칸)로 옮김
+const SUPABASE_URL = 'https://db.beaduniverse.kr';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzk2MDg0Mjk1LCJleHAiOjE5NTM3NjQyOTV9.3kjk4GYxudPs3rhPbu2nwjO6fTICYRXCfYgOSMu1b7o';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'passfinder' } });
 
 // ========== STATE ==========
 let state = {
