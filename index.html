@@ -2689,10 +2689,10 @@ async function actionPay(memberId, month, method, amount) {
 
 // ========== MEMBER PROFILE (주발/레벨/포지션) ==========
 const FOOT_LABELS = { right: '오른발', left: '왼발', both: '양발' };
-const LEVEL_LABELS = { beginner: '초급', intermediate: '중급', advanced: '상급' };
+// 실력 = 1~10 레벨, 운영자만 보고 정함 (팀 자동 분할 점수)
+const SKILL_MIN = 1, SKILL_MAX = 10, SKILL_DEFAULT = 5;
 const POSITION_LABELS = { gk: '키퍼', def: '수비', fwd: '공격' };
 const FOOT_KEYS = ['right', 'left', 'both'];
-const LEVEL_KEYS = ['beginner', 'intermediate', 'advanced'];
 const POSITION_KEYS = ['gk', 'def', 'fwd'];
 
 function formatPositions(arr) {
@@ -2700,15 +2700,19 @@ function formatPositions(arr) {
   return arr.map(p => POSITION_LABELS[p] || p).join('/');
 }
 
-async function actionUpdateMemberProfile(memberId, foot, level, positions) {
+async function actionUpdateMemberProfile(memberId, foot, positions, skill) {
   if (isVisitor()) { alert('방문자는 조회만 가능해요.'); return false; }
   const { error } = await sb.rpc('update_member_profile', {
     p_id: memberId,
     p_foot: foot || null,
-    p_level: level || null,
+    p_level: null,
     p_positions: positions && positions.length > 0 ? positions : null
   });
   if (error) { alert('실패: ' + error.message); return false; }
+  if (isAdmin() && skill !== undefined) {
+    const { error: e2 } = await sb.rpc('set_member_skill', { p_id: memberId, p_rating: skill });
+    if (e2) { alert('레벨 저장 실패: ' + e2.message); return false; }
+  }
   await loadAll();
   render();
   return true;
@@ -2717,7 +2721,6 @@ async function actionUpdateMemberProfile(memberId, foot, level, positions) {
 function memberHasIncompleteProfile(m) {
   if (!m) return false;
   if (!m.dominant_foot) return true;
-  if (!m.skill_level) return true;
   if (!Array.isArray(m.preferred_positions) || m.preferred_positions.length === 0) return true;
   return false;
 }
@@ -2745,7 +2748,6 @@ function renderProfileReminder() {
   }
   const missing = [];
   if (!me.dominant_foot) missing.push('주발');
-  if (!me.skill_level) missing.push('레벨');
   if (!Array.isArray(me.preferred_positions) || me.preferred_positions.length === 0) missing.push('포지션');
   host.innerHTML = `
     <div class="profile-reminder" id="profileReminderCard">
@@ -2766,7 +2768,9 @@ function showProfileModal(memberId, opts) {
   const m = state.members.find(x => x.id === memberId);
   if (!m) return;
   let foot = m.dominant_foot || null;
-  let level = m.skill_level || null;
+  let skill = Number.isInteger(m.skill_rating) ? m.skill_rating : null;
+  const skillBtns = () => Array.from({ length: SKILL_MAX - SKILL_MIN + 1 }, (_, i) => SKILL_MIN + i)
+    .map(n => `<button type="button" class="seg-btn ${skill === n ? 'active' : ''}" data-skill-val="${n}">${n}</button>`).join('');
   let positions = Array.isArray(m.preferred_positions) ? [...m.preferred_positions] : [];
 
   const renderSegBtn = (val, label, current, group) => `
@@ -2794,13 +2798,15 @@ function showProfileModal(memberId, opts) {
         </div>
       </div>
 
+      ${isAdmin() ? `
       <div class="profile-section">
-        <label class="profile-label">레벨</label>
-        <div class="seg-row" data-seg-radio="level">
-          ${LEVEL_KEYS.map(k => renderSegBtn(k, LEVEL_LABELS[k], level, 'level')).join('')}
-          <button type="button" class="seg-btn seg-clear" data-seg-clear="level">미설정</button>
+        <label class="profile-label">레벨 <span class="profile-hint">운영자만 · 1 낮음 ~ 10 높음 · 팀 짜기에 씀</span></label>
+        <div class="seg-row" data-skill-row>
+          ${skillBtns()}
+          <button type="button" class="seg-btn seg-clear ${skill === null ? 'active' : ''}" data-skill-val="">미설정</button>
         </div>
       </div>
+      ` : ''}
 
       <div class="profile-section">
         <label class="profile-label">선호 포지션 <span class="profile-hint">중복 선택 가능</span></label>
@@ -2821,7 +2827,7 @@ function showProfileModal(memberId, opts) {
     if (e.target === modal) { modal.remove(); return; }
   });
 
-  // 단일 선택 (foot / level): 같은 그룹의 다른 버튼 active 해제
+  // 단일 선택 (foot): 같은 그룹의 다른 버튼 active 해제
   modal.querySelectorAll('[data-seg-radio] .seg-btn:not(.seg-clear)').forEach(btn => {
     btn.addEventListener('click', () => {
       haptic();
@@ -2830,7 +2836,6 @@ function showProfileModal(memberId, opts) {
       modal.querySelectorAll(`[data-seg-radio="${group}"] .seg-btn`).forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       if (group === 'foot') foot = val;
-      if (group === 'level') level = val;
     });
   });
   // 미설정 클리어
@@ -2841,7 +2846,15 @@ function showProfileModal(memberId, opts) {
       modal.querySelectorAll(`[data-seg-radio="${group}"] .seg-btn`).forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       if (group === 'foot') foot = null;
-      if (group === 'level') level = null;
+    });
+  });
+  // 레벨 (운영자만)
+  modal.querySelectorAll('[data-skill-val]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      haptic();
+      modal.querySelectorAll('[data-skill-val]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      skill = btn.dataset.skillVal === '' ? null : Number(btn.dataset.skillVal);
     });
   });
   // 다중 선택 (positions): 토글
@@ -2862,7 +2875,7 @@ function showProfileModal(memberId, opts) {
   modal.querySelector('[data-profile-save]').addEventListener('click', async () => {
     haptic();
     modal.remove();
-    await actionUpdateMemberProfile(memberId, foot, level, positions);
+    await actionUpdateMemberProfile(memberId, foot, positions, isAdmin() ? skill : undefined);
   });
 }
 
@@ -3311,12 +3324,10 @@ function getTargetTeamCount(n) {
 }
 
 const MAX_TEAM_SIZE = 7;
-const SKILL_SCORE = { advanced: 3, intermediate: 2, beginner: 1 };
-
 function getMemberSkillScore(id) {
-  if (typeof id === 'string' && id.startsWith('g:')) return 2; // 용병 = 중급
+  if (typeof id === 'string' && id.startsWith('g:')) return SKILL_DEFAULT; // 용병 = 5
   const m = state.members.find(x => x.id === id);
-  return SKILL_SCORE[m?.skill_level] ?? 2; // 미설정 = 중급
+  return Number.isInteger(m?.skill_rating) ? m.skill_rating : SKILL_DEFAULT; // 미설정 = 5
 }
 
 // 지난 1주일간 같은 팀이었던 팀원 쌍을 계산 (팀메이트 다양성 확보용)
@@ -4614,7 +4625,7 @@ function renderMembers() {
       <div class="empty-state">${isAdmin() ? '아직 가입한 팀원이 없어요. 사이트 링크를 공유하면 본인이 직접 가입할 수 있어요.' : '아직 팀원이 등록되지 않았어요'}</div>
     ` : state.members.map(m => {
       const footLabel = m.dominant_foot ? FOOT_LABELS[m.dominant_foot] : '미설정';
-      const levelLabel = m.skill_level ? LEVEL_LABELS[m.skill_level] : '미설정';
+      const levelLabel = Number.isInteger(m.skill_rating) ? `Lv.${m.skill_rating}` : '미설정';
       const posLabel = formatPositions(m.preferred_positions) || '미설정';
       const isUnset = (v) => v === '미설정';
       const injured = !!m.is_injured;
@@ -4631,7 +4642,7 @@ function renderMembers() {
         </div>
         <div class="profile-badges">
           <button class="profile-badge ${isUnset(footLabel) ? 'unset' : ''}" data-profile-edit="${m.id}">🦶 ${footLabel}</button>
-          <button class="profile-badge ${isUnset(levelLabel) ? 'unset' : ''}" data-profile-edit="${m.id}">📊 ${levelLabel}</button>
+          ${isAdmin() ? `<button class="profile-badge ${isUnset(levelLabel) ? 'unset' : ''}" data-profile-edit="${m.id}">📊 ${levelLabel}</button>` : ''}
           <button class="profile-badge ${isUnset(posLabel) ? 'unset' : ''}" data-profile-edit="${m.id}">🎯 ${escapeHtml(posLabel)}</button>
         </div>
         <div class="meta">${m.joined || ''} 가입</div>
