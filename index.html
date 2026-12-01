@@ -2413,25 +2413,32 @@ function getAttendance(matchId, memberId) {
 }
 
 // ========== AUTH ==========
-async function getStoredAdminPin() {
-  const { data } = await sb.from('app_config').select('value').eq('key', 'admin_pin').maybeSingle();
-  return data?.value || null;
+// 2026-12-01 운영자 PIN 은 밖에서 읽을 수 없음 — 저장소 함수로만 확인 (마이그레이션 013)
+async function adminPinExists() {
+  const { data, error } = await sb.rpc('admin_pin_exists');
+  if (error) throw error;
+  return !!data;
+}
+
+function setAdminSession(pin) {
+  localStorage.setItem('pf_admin', '1');
+  localStorage.setItem('pf_admin_pin', pin);
+  state.user = { role: 'admin', id: null, name: '운영자' };
 }
 
 async function setupAdminPin(pin) {
-  const { error } = await sb.from('app_config').upsert({ key: 'admin_pin', value: pin, updated_at: new Date().toISOString() });
+  const { data, error } = await sb.rpc('admin_setup', { p_pin: pin });
   if (error) return { ok: false, msg: '실패: ' + error.message };
-  localStorage.setItem('pf_admin', '1');
-  state.user = { role: 'admin', id: null, name: '운영자' };
+  if (!data) return { ok: false, msg: '이미 PIN이 설정돼 있어요.' };
+  setAdminSession(pin);
   return { ok: true };
 }
 
 async function loginAdmin(pin) {
-  const stored = await getStoredAdminPin();
-  if (!stored) return { ok: false, msg: '아직 PIN이 설정되지 않았어요.' };
-  if (stored !== pin) return { ok: false, msg: 'PIN이 일치하지 않습니다.' };
-  localStorage.setItem('pf_admin', '1');
-  state.user = { role: 'admin', id: null, name: '운영자' };
+  const { data, error } = await sb.rpc('admin_login', { p_pin: pin });
+  if (error) return { ok: false, msg: '오류: ' + error.message };
+  if (!data) return { ok: false, msg: 'PIN이 일치하지 않습니다.' };
+  setAdminSession(pin);
   return { ok: true };
 }
 
@@ -2461,9 +2468,18 @@ async function checkSession() {
     return true;
   }
   // 1. 운영자 세션
+  //    PIN 을 다시 확인한다 (PIN 없이 남은 옛 운영자 기기는 한 번 다시 로그인)
   if (localStorage.getItem('pf_admin') === '1') {
-    state.user = { role: 'admin', id: null, name: '운영자' };
-    return true;
+    const pin = localStorage.getItem('pf_admin_pin');
+    if (pin) {
+      const { data } = await sb.rpc('admin_login', { p_pin: pin });
+      if (data) {
+        state.user = { role: 'admin', id: null, name: '운영자' };
+        return true;
+      }
+    }
+    localStorage.removeItem('pf_admin');
+    localStorage.removeItem('pf_admin_pin');
   }
   // 2. 팀원 세션
   const stored = localStorage.getItem('pf_member');
@@ -2488,6 +2504,7 @@ async function checkSession() {
 
 function logout() {
   localStorage.removeItem('pf_admin');
+  localStorage.removeItem('pf_admin_pin');
   localStorage.removeItem('pf_member');
   localStorage.removeItem('pf_visitor');
   state.user = null;
@@ -2505,6 +2522,12 @@ async function loadAll() {
     sb.from('app_config').select('*')
   ]);
   const allMembers = members.data || [];
+  // 연락처는 운영자만 (저장소 공개 통로에는 연락처가 없음)
+  if (!DEMO && isAdmin()) {
+    const { data: phones } = await sb.rpc('member_phones', { p_pin: localStorage.getItem('pf_admin_pin') || '' });
+    const byId = new Map((phones || []).map(r => [r.id, r.phone]));
+    allMembers.forEach(m => { m.phone = byId.get(m.id) || null; });
+  }
   state.members = allMembers.filter(m => !m.is_candidate);
   state.candidates = allMembers.filter(m => m.is_candidate);
   state.matches = matches.data || [];
@@ -4821,8 +4844,8 @@ async function showLogin() {
   document.getElementById('loginScreen').classList.add('show');
 
   // 운영자 PIN이 설정돼있는지 확인
-  const pin = await getStoredAdminPin();
-  if (!pin) {
+  const hasPin = await adminPinExists();
+  if (!hasPin) {
     // 첫 운영자 등록 모드 표시
     document.querySelectorAll('.login-mode').forEach(el => el.classList.remove('active'));
     document.getElementById('setupMode').classList.add('active');
