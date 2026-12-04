@@ -4568,7 +4568,7 @@ function renderFees() {
                   return `
                     <tr class="${isWithdrawn ? 'is-withdrawn' : ''}">
                       <td>${escapeHtml(e.content || '')}</td>
-                      <td class="amt">${(Number(e.amount) || 0).toLocaleString()}</td>
+                      <td class="amt">${DEMO ? '•••' : (Number(e.amount) || 0).toLocaleString()}</td>
                       <td class="date">${(e.date || '').slice(5).replace('-', '/')}</td>
                       <td class="status">
                         ${isAdmin() ? `
@@ -4585,7 +4585,7 @@ function renderFees() {
             </table>
             <div class="usage-total">
               <span>총 ${entries.length}건</span>
-              <span>${total.toLocaleString()}원</span>
+              <span>${DEMO ? '•••원' : total.toLocaleString() + '원'}</span>
             </div>
           `}
           ${isAdmin() ? `

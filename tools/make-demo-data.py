@@ -49,6 +49,7 @@ cfg = {c['key']: c['value'] for c in q('app_config')}
 usage = json.loads(cfg.get('fee_usage') or '[]')
 for u in usage:
     u['content'] = re.sub(r'\(([^)]*?)구매\)', '(팀원 구매)', u.get('content') or '')
+    u['amount'] = None  # 회비 사용 금액은 구경용에 내보내지 않음 (화면엔 •••)
 config = [
     {'key': 'monthly_fee', 'value': cfg.get('monthly_fee', '30000')},
     {'key': 'bank_name', 'value': '예시은행'},
