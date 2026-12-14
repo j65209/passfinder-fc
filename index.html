@@ -2970,7 +2970,10 @@ async function actionAddGuest(matchId, name, inviterId) {
   if (!trimmed) { alert('용병 이름을 입력하세요.'); return false; }
   if (trimmed.length > 30) { alert('이름은 30자 이내로 입력하세요.'); return false; }
   if (!inviterId) { alert('초대한 팀원을 선택하세요.'); return false; }
-  const inviter = state.members.find(m => m.id === inviterId);
+  // '1회체험': 초대한 팀원 없이 온 체험 용병 → 초대자 없음으로 저장
+  const inviter = inviterId === '__trial'
+    ? { id: null, name: '1회체험' }
+    : state.members.find(m => m.id === inviterId);
   if (!inviter) { alert('선택한 팀원을 찾을 수 없어요.'); return false; }
   const { data: inserted, error } = await sb.from('match_guests').insert({
     match_id: matchId,
@@ -4217,6 +4220,51 @@ function renderAttendance() {
       })() : ''}
 
       <div class="section-header">
+        <div class="section-title">⚡ 용병 (${guests.length}명)</div>
+        <div class="section-meta">참석 자동 포함 · ${isVisitor() ? '조회 전용' : '누구나 추가/수정 가능'}</div>
+      </div>
+
+      ${guests.length === 0 ? `
+        <div class="empty-state" style="padding:14px;font-size:12px;">아직 등록된 용병이 없어요.</div>
+      ` : guests.map(g => {
+        const isEditingThis = state.editingGuestId === g.id;
+        return `
+          <div class="guest-row">
+            ${isEditingThis ? `
+              <input type="text" class="guest-edit-input" data-guest-edit-input="${g.id}" value="${escapeHtml(g.name)}" autocomplete="off" maxlength="30">
+              <div class="guest-row-actions">
+                <button class="btn btn-primary" data-guest-save="${g.id}">저장</button>
+                <button class="btn" data-guest-cancel-edit="${g.id}">취소</button>
+              </div>
+            ` : `
+              <div class="guest-row-info">
+                <div class="guest-name">${escapeHtml(g.name)}</div>
+                <div class="guest-meta">${g.added_by_name === '1회체험' && !g.added_by_member_id ? '1회체험' : g.added_by_name ? `${escapeHtml(g.added_by_name)} 추가` : '추가됨'}</div>
+              </div>
+              ${!isVisitor() ? `
+              <div class="guest-row-actions">
+                <button class="btn" data-guest-edit="${g.id}">수정</button>
+                <button class="btn" data-guest-del="${g.id}">삭제</button>
+              </div>
+              ` : ''}
+            `}
+          </div>
+        `;
+      }).join('')}
+
+      <div class="add-form" style="margin-top:8px;">
+        <select data-guest-inviter="${match.id}">
+          <option value="">-- 초대한 팀원 선택 --</option>
+          <option value="__trial">1회체험</option>
+          ${[...state.members].filter(m => !m.is_injured).sort((a, b) => a.name.localeCompare(b.name, 'ko')).map(m => `
+            <option value="${m.id}" ${state.user?.id === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>
+          `).join('')}
+        </select>
+        <input type="text" data-guest-input="${match.id}" placeholder="용병 이름" autocomplete="off" maxlength="30">
+        <button class="btn btn-primary add-form-btn" data-guest-add="${match.id}">+ 용병 추가</button>
+      </div>
+
+      <div class="section-header" style="margin-top:20px;">
         <div class="section-title">팀원 투표</div>
         <div class="section-meta">${isAdmin() ? '운영자: 모두 변경 가능' : '본인만 변경 가능'}</div>
       </div>
@@ -4254,49 +4302,6 @@ function renderAttendance() {
         `;
       }).join('')}
 
-      <div class="section-header" style="margin-top:20px;">
-        <div class="section-title">⚡ 용병 (${guests.length}명)</div>
-        <div class="section-meta">참석 자동 포함 · ${isVisitor() ? '조회 전용' : '누구나 추가/수정 가능'}</div>
-      </div>
-
-      ${guests.length === 0 ? `
-        <div class="empty-state" style="padding:14px;font-size:12px;">아직 등록된 용병이 없어요.</div>
-      ` : guests.map(g => {
-        const isEditingThis = state.editingGuestId === g.id;
-        return `
-          <div class="guest-row">
-            ${isEditingThis ? `
-              <input type="text" class="guest-edit-input" data-guest-edit-input="${g.id}" value="${escapeHtml(g.name)}" autocomplete="off" maxlength="30">
-              <div class="guest-row-actions">
-                <button class="btn btn-primary" data-guest-save="${g.id}">저장</button>
-                <button class="btn" data-guest-cancel-edit="${g.id}">취소</button>
-              </div>
-            ` : `
-              <div class="guest-row-info">
-                <div class="guest-name">${escapeHtml(g.name)}</div>
-                <div class="guest-meta">${g.added_by_name ? `${escapeHtml(g.added_by_name)} 추가` : '추가됨'}</div>
-              </div>
-              ${!isVisitor() ? `
-              <div class="guest-row-actions">
-                <button class="btn" data-guest-edit="${g.id}">수정</button>
-                <button class="btn" data-guest-del="${g.id}">삭제</button>
-              </div>
-              ` : ''}
-            `}
-          </div>
-        `;
-      }).join('')}
-
-      <div class="add-form" style="margin-top:8px;">
-        <select data-guest-inviter="${match.id}">
-          <option value="">-- 초대한 팀원 선택 --</option>
-          ${[...state.members].filter(m => !m.is_injured).sort((a, b) => a.name.localeCompare(b.name, 'ko')).map(m => `
-            <option value="${m.id}" ${state.user?.id === m.id ? 'selected' : ''}>${escapeHtml(m.name)}</option>
-          `).join('')}
-        </select>
-        <input type="text" data-guest-input="${match.id}" placeholder="용병 이름" autocomplete="off" maxlength="30">
-        <button class="btn btn-primary add-form-btn" data-guest-add="${match.id}">+ 용병 추가</button>
-      </div>
     `;
   }).join('');
 
