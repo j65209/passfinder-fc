@@ -3392,6 +3392,8 @@ function shuffleArray(arr) {
 // 24명~: 4팀 (6+6+6+6 부터)
 // 팀 인원이 최대치(7명)을 넘어서면 초과 인원은 교체 대기로 빠짐
 // 팀 간 인원 차이는 항상 1명 이내 (18명 = 6+6+6, 17명 = 6+6+5) — 실력 밸런스·용병 동반보다 우선
+// 1회체험 용병: 서로 다른 팀으로, 앞 팀부터 한 명씩 (A → B → C) — 3팀이면 C팀은 2번째 경기부터 뛰기 때문
+//   - 체험이 팀 수보다 많을 때만 다시 A팀부터 한 명씩 더. 교체 대기로는 보내지 않음
 //
 // 실력 밸런스 알고리즘: LPT(Longest Processing Time) 그리디
 //   - 상급=3, 중급=2, 초급=1, 미설정/용병=2 (중급 가정)
@@ -3441,6 +3443,11 @@ function computeRecentTeammates(excludeMatchId) {
   return teammates;
 }
 
+// 초대한 팀원 없이 온 1회체험 용병인지 (저장 방식은 actionAddGuest 참고)
+function isTrialGuest(g) {
+  return !!g && g.added_by_name === '1회체험' && !g.added_by_member_id;
+}
+
 function splitIntoTeams(memberIds, currentMatchId = null) {
   const n = memberIds.length;
   if (n === 0) return { teams: [], bench: [] };
@@ -3466,15 +3473,18 @@ function splitIntoTeams(memberIds, currentMatchId = null) {
     id,
     score: getMemberSkillScore(id),
     rand: Math.random(),
-    isGuest: isGuestId(id)
+    isGuest: isGuestId(id),
+    isTrial: isGuestId(id) && isTrialGuest(state.guests.find(g => g.id === id.slice(2)))
   }));
 
   // 2) 점수 내림차순 + 동률 시 랜덤 정렬
   scored.sort((a, b) => (b.score - a.score) || (a.rand - b.rand));
 
-  // 3) 팀 최대치 초과분은 교체 대기로
-  const usable = scored.slice(0, Math.min(n, maxUsable));
-  const bench = scored.slice(usable.length).map(x => x.id);
+  // 3) 팀 최대치 초과분은 교체 대기로 (1회체험은 대기로 빠지지 않게 먼저 자리 확보)
+  const trials = scored.filter(x => x.isTrial);
+  const picked = new Set([...trials, ...scored.filter(x => !x.isTrial)].slice(0, maxUsable));
+  const usable = scored.filter(x => picked.has(x));
+  const bench = scored.filter(x => !picked.has(x)).map(x => x.id);
 
   // 4) 팀 정원 — 인원 차이가 1명을 넘지 않게 (18명 = 6,6,6 / 17명 = 6,6,5)
   //    나눠떨어지지 않을 때 1명 더 받는 팀은 미리 정하지 않음 (실력 밸런스에 맞춰 배정 중 결정)
@@ -3502,6 +3512,9 @@ function splitIntoTeams(memberIds, currentMatchId = null) {
       (Math.random() - 0.5)
     )[0];
   };
+
+  // 5-0) 1회체험부터 A → B → C 순으로 한 명씩 (누가 어느 팀인지는 랜덤)
+  trials.filter(x => picked.has(x)).forEach((x, i) => assign(teams[i % T], x));
 
   // 5) 용병을 데려온 팀원부터 용병과 묶어서 배정 (많이 데려온 순)
   //    - 한 팀에 다 못 들어가면 남은 용병은 6번에서 다른 팀으로
@@ -4239,7 +4252,7 @@ function renderAttendance() {
             ` : `
               <div class="guest-row-info">
                 <div class="guest-name">${escapeHtml(g.name)}</div>
-                <div class="guest-meta">${g.added_by_name === '1회체험' && !g.added_by_member_id ? '1회체험' : g.added_by_name ? `${escapeHtml(g.added_by_name)} 추가` : '추가됨'}</div>
+                <div class="guest-meta">${isTrialGuest(g) ? '1회체험' : g.added_by_name ? `${escapeHtml(g.added_by_name)} 추가` : '추가됨'}</div>
               </div>
               ${!isVisitor() ? `
               <div class="guest-row-actions">
