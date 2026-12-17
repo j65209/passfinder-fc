@@ -2622,6 +2622,30 @@ function isPaid(memberId, month) {
   const p = getPayment(memberId, month);
   return !!(p && p.paid_at);
 }
+// 월 중간 투입 50% (2026-12-17 사장님 요청): 그 달 15일부터 들어온 팀원은 들어온 달 회비만 절반, 다음 달부터 전액
+const HALF_FEE_FROM_DAY = 15;
+function halfFee() { return Math.round(state.config.monthly_fee / 2); }
+function joinedDateStr(m) {
+  // joined 는 세계 표준시 날짜라 아침 9시 전 가입이 전날로 찍힘 → 등록 시각이 있으면 이 기기 날짜로 본다
+  const t = m.created_at ? new Date(m.created_at) : null;
+  if (!t || isNaN(t) || t.toISOString().slice(0, 10) !== m.joined) return m.joined || '';
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+function isHalfFee(m, month) {
+  const d = joinedDateStr(m);
+  return d.slice(0, 7) === month && parseInt(d.slice(8, 10), 10) >= HALF_FEE_FROM_DAY;
+}
+function feeFor(m, month) { return isHalfFee(m, month) ? halfFee() : state.config.monthly_fee; }
+// 회비 공지를 복사하는 날이 15일 이후면 '오늘 들어오면 얼마' 한 줄을 금액 줄 밑에 붙인다
+function feeNoticeForToday(text) {
+  const now = new Date();
+  if (now.getDate() < HALF_FEE_FROM_DAY) return text;
+  const line = `👉 ${now.getMonth() + 1}월 ${now.getDate()}일 기준 새로 들어오시는 분은 ${now.getMonth() + 1}월 회비 ${halfFee().toLocaleString()}원 (50%)`;
+  const lines = text.split('\n');
+  const i = lines.findIndex(l => /^\s*금액/.test(l));
+  if (i >= 0) lines.splice(i + 1, 0, line); else lines.push('', line);
+  return lines.join('\n');
+}
 function getAttendCount(memberId) {
   // "경기 끝난 후" 기준으로 참석(yes) 합산 (isMatchOver와 동일 규칙)
   const finishedIds = new Set(state.matches.filter(isMatchOver).map(m => m.id));
@@ -3295,17 +3319,16 @@ async function actionPayAll() {
   const unpaid = feeMembers().filter(m => !m.is_injured && !isPaid(m.id, month));
   if (unpaid.length === 0) { alert('🎉 이미 모두 납부 완료!'); return; }
 
-  const list = unpaid.map(m => '· ' + m.name).join('\n');
+  const list = unpaid.map(m => '· ' + m.name + (isHalfFee(m, month) ? ` (50% · ${halfFee().toLocaleString()}원)` : '')).join('\n');
   if (!confirm(`미납자 ${unpaid.length}명 전원을 납부 완료로 처리할까요?\n\n${list}`)) return;
 
-  const fee = state.config.monthly_fee;
   const records = unpaid.map(m => ({
     member_id: m.id,
     month,
     method: 'transfer',
     paid_at: new Date().toISOString(),
     tx_id: `BULK-${Date.now().toString(36).toUpperCase()}`,
-    amount: fee
+    amount: feeFor(m, month)
   }));
 
   const { error } = await sb.from('payments').upsert(records, { onConflict: 'member_id,month' });
@@ -4062,10 +4085,11 @@ function buildUnpaidFeeMessage(month, fee, unpaidMembers, config) {
     `💸 패스파인더 FC 회비 미납 안내 (${month})`,
     '',
     `월 회비: ${fee.toLocaleString()}원`,
+    ...(unpaidMembers.some(p => isHalfFee(p, month)) ? [`월 중간 투입 (${HALF_FEE_FROM_DAY}일 이후 가입): ${halfFee().toLocaleString()}원`] : []),
     ...(bankLine ? [bankLine] : []),
     '',
     `아직 미납인 분 (${unpaidMembers.length}명) 👇`,
-    unpaidMembers.map(p => p.name).join(', '),
+    unpaidMembers.map(p => p.name + (isHalfFee(p, month) ? ` (${halfFee().toLocaleString()}원)` : '')).join(', '),
     '',
     '이번 달 회비 부탁드려요 🙏',
     `👉 ${url}`
@@ -4513,7 +4537,7 @@ function renderFees() {
   const paidMembers = activeMembers.filter(m => isPaid(m.id, month));
   const unpaidMembers = activeMembers.filter(m => !isPaid(m.id, month));
   const collected = paidMembers.reduce((sum, m) => sum + (getPayment(m.id, month)?.amount ?? fee), 0);
-  const expected = activeMembers.length * fee;
+  const expected = collected + unpaidMembers.reduce((sum, m) => sum + feeFor(m, month), 0);
   const percent = expected > 0 ? Math.round((collected / expected) * 100) : 0;
 
   const bankConfigured = !!state.config.bank_account_number;
@@ -4660,14 +4684,14 @@ function renderFees() {
               <div class="unpaid-dot"></div>
               <div class="member-info">
                 <div class="name">${escapeHtml(m.name)}</div>
-                <div class="meta">미납</div>
+                <div class="meta">미납${isHalfFee(m, month) ? ` · ${joinedDateStr(m).slice(5).replace('-', '/')} 가입 → 50% ${halfFee().toLocaleString()}원` : ''}</div>
               </div>
             </div>
           </div>
           ${isAdmin() ? `
             <div class="fees-row-bottom">
-              <button class="btn btn-primary" data-pay-mark="${m.id}" style="flex:1;">✓ 납부 완료</button>
-              <button class="btn" data-pay-half="${m.id}" style="flex:0 0 auto; font-size:12px; padding:0 10px; white-space:nowrap;" title="월 중간 투입 (15,000원)">½ 월중 15,000</button>
+              <button class="btn btn-primary" data-pay-mark="${m.id}" style="flex:1;">✓ 납부 완료${isHalfFee(m, month) ? ` (${halfFee().toLocaleString()}원)` : ''}</button>
+              <button class="btn" data-pay-other="${m.id}" style="flex:0 0 auto; font-size:12px; padding:0 10px; white-space:nowrap;" title="자동 금액과 다르게 받을 때">${isHalfFee(m, month) ? `전액 ${fee.toLocaleString()}` : `½ 월중 ${halfFee().toLocaleString()}`}</button>
             </div>
           ` : ''}
         </div>
@@ -4716,17 +4740,19 @@ function renderFees() {
   document.querySelectorAll('[data-pay-mark]').forEach(btn => {
     btn.addEventListener('click', async () => {
       haptic();
-      await actionPay(btn.dataset.payMark, month, 'transfer');
+      const target = state.members.find(x => x.id === btn.dataset.payMark);
+      await actionPay(btn.dataset.payMark, month, 'transfer', target ? feeFor(target, month) : undefined);
     });
   });
-  document.querySelectorAll('[data-pay-half]').forEach(btn => {
+  document.querySelectorAll('[data-pay-other]').forEach(btn => {
     btn.addEventListener('click', async () => {
       haptic();
-      const mid = btn.dataset.payHalf;
+      const mid = btn.dataset.payOther;
       const target = state.members.find(x => x.id === mid);
       const name = target ? target.name : '';
-      if (!confirm(`${name} 월 중간 투입 50% 회비 15,000원으로 납부 처리할까요?`)) return;
-      await actionPay(mid, month, 'transfer', 15000);
+      const amount = target && isHalfFee(target, month) ? fee : halfFee();
+      if (!confirm(`${name} ${amount === fee ? '전액' : '월 중간 투입 50%'} 회비 ${amount.toLocaleString()}원으로 납부 처리할까요?`)) return;
+      await actionPay(mid, month, 'transfer', amount);
     });
   });
   document.querySelectorAll('[data-undo]').forEach(btn => {
@@ -4784,7 +4810,7 @@ function renderFees() {
     const btn = e.currentTarget;
     const text = state.config.fee_notice || '';
     if (!text) return;
-    const ok = await copyToClipboard(text);
+    const ok = await copyToClipboard(feeNoticeForToday(text));
     const original = btn.textContent;
     btn.textContent = ok ? '✅ 복사됨' : '⚠️ 실패';
     setTimeout(() => { btn.textContent = original; }, 1800);
