@@ -21,7 +21,7 @@ pool = [s + g for s in SUR for g in GIV]
 rnd.shuffle(pool)
 used = iter(pool)
 
-members = q('members', 'order by t.joined, t.id')
+members = [m for m in q('members', 'order by t.joined, t.id') if not m.get('is_trial')]
 name_of = {}
 for m in members:
     name_of[m['id']] = next(used)

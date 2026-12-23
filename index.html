@@ -1476,6 +1476,8 @@
     font-family: var(--font-body);
   }
   .login-mode .login-btn:active { transform: scale(0.98); }
+  .login-mode .login-btn-trial { background: var(--warning); }
+  .login-mode-title { font-size: 15px; font-weight: 700; margin: 0; }
   .login-link {
     background: transparent;
     border: none;
@@ -2178,15 +2180,35 @@
     <img class="login-logo" src="logo-full.png" alt="PASSFINDER FUTSAL CLUB">
     <h2>패스파인더 FC</h2>
 
-    <!-- 입장 / 자동 가입 -->
-    <div class="login-mode active" id="memberMode">
+    <!-- 처음 화면: 용병 / 회원 고르기 -->
+    <div class="login-mode active" id="entryMode">
+      <button class="login-btn login-btn-trial" id="toggleTrialEntry">⚡ 1회 체험 용병 입장하기</button>
+      <button class="login-btn" id="toggleMemberEntry">⚽ 패스파인더 회원 입장하기</button>
+      <button class="login-link" id="toggleVisitorLogin">👀 방문자 핀으로 둘러보기 →</button>
+    </div>
+
+    <!-- 1회 체험 용병 입장 -->
+    <div class="login-mode" id="trialMode">
+      <p class="login-mode-title">⚡ 1회 체험 용병 입장</p>
+      <label>이름</label>
+      <input type="text" id="loginTrialName" placeholder="홍길동" autocomplete="name" maxlength="30">
+      <label>핸드폰 (- 없이 입력)</label>
+      <input type="tel" id="loginTrialPhone" placeholder="01012345678" inputmode="numeric" pattern="[0-9]{10,11}" maxlength="11" autocomplete="tel">
+      <button class="login-btn login-btn-trial" id="loginTrialBtn">1회 체험 용병으로 입장하기</button>
+      <p class="login-hint">명단에는 한 달 동안만 남고 자동으로 지워져요.</p>
+      <button class="login-link" data-login-back>← 처음으로</button>
+    </div>
+
+    <!-- 회원 입장 / 자동 가입 -->
+    <div class="login-mode" id="memberMode">
+      <p class="login-mode-title">⚽ 패스파인더 회원 입장</p>
       <label>이름</label>
       <input type="text" id="loginMemberName" placeholder="홍길동" autocomplete="name">
       <label>연락처 (- 없이 입력)</label>
       <input type="tel" id="loginMemberPhone" placeholder="01012345678" inputmode="numeric" pattern="[0-9]{4,15}" maxlength="15" autocomplete="tel">
       <button class="login-btn" id="loginMemberBtn">입장하기</button>
       <p class="login-hint">처음이시면 자동으로 등록돼요.<br>같은 연락처로 다시 들어오면 자동 입장.</p>
-      <button class="login-link" id="toggleVisitorLogin">👀 방문자 핀으로 둘러보기 →</button>
+      <button class="login-link" data-login-back>← 처음으로</button>
     </div>
 
     <!-- 방문자 입장 (조회 전용) -->
@@ -2195,7 +2217,7 @@
       <input type="password" id="visitorPin" placeholder="••••" inputmode="numeric" maxlength="8" autocomplete="off">
       <button class="login-btn" id="loginVisitorBtn">둘러보기</button>
       <p class="login-hint">조회 전용으로 입장해요. 참석·회비·팀원 정보는 보기만 가능.</p>
-      <button class="login-link" id="toggleMemberFromVisitor">← 회원으로 돌아가기</button>
+      <button class="login-link" data-login-back>← 처음으로</button>
     </div>
 
     <!-- 운영자 로그인 -->
@@ -2203,7 +2225,7 @@
       <label>운영자 PIN</label>
       <input type="password" id="adminPin" placeholder="••••" inputmode="numeric" maxlength="8" autocomplete="off">
       <button class="login-btn" id="loginAdminBtn">운영자 로그인</button>
-      <button class="login-link" id="toggleMemberLogin">← 회원으로 돌아가기</button>
+      <button class="login-link" data-login-back>← 처음으로</button>
     </div>
 
     <!-- 첫 운영자 PIN 설정 (DB에 PIN 없을 때만 표시) -->
@@ -2364,6 +2386,7 @@ let state = {
   user: null,            // { role: 'admin' | 'member', id, name }
   members: [],           // 정식 팀원 (is_candidate=false)
   candidates: [],        // 후보 (is_candidate=true) — 모든 참여 로직에서 제외
+  trials: [],            // 1회 체험 용병 (is_trial=true) — 직접 입장한 사람, 한 달 뒤 자동 삭제
   matches: [],
   attendance: [],
   payments: [],
@@ -2385,7 +2408,9 @@ let state = {
 };
 
 function isAdmin() { return state.user?.role === 'admin'; }
-function isVisitor() { return state.user?.role === 'visitor'; }
+function isTrialUser() { return state.user?.role === 'trial'; }
+// 조회 전용 (방문자 · 1회 체험 용병)
+function isVisitor() { return state.user?.role === 'visitor' || isTrialUser(); }
 // 회비 집계·명단에서 빼는 운영자 (팀원 명단·참석 투표·총 팀원 수에는 그대로 표시)
 // 다른 운영진도 빼려면 이 배열에 이름만 추가
 const FEE_EXCLUDE_NAMES = ['전승훈'];
@@ -2464,9 +2489,24 @@ async function loginMember(name, phone) {
   const { data, error } = await sb.rpc('signup_member', { p_name: name, p_phone: phone });
   if (error) return { ok: false, msg: '오류: ' + error.message };
   if (!data) return { ok: false, msg: '실패. 다시 시도해주세요.' };
-  state.user = { role: 'member', id: data, name };
-  localStorage.setItem('pf_member', JSON.stringify({ id: data, name }));
+  await setMemberSession(data, name);
   return { ok: true };
+}
+
+// 1회 체험 용병 입장 (이미 등록된 번호면 그 사람 자격 그대로 — 회원은 회원으로)
+async function loginTrial(name, phone) {
+  const { data, error } = await sb.rpc('signup_trial', { p_name: name, p_phone: phone });
+  if (error) return { ok: false, msg: '오류: ' + error.message };
+  if (!data) return { ok: false, msg: '실패. 다시 시도해주세요.' };
+  await setMemberSession(data, name);
+  return { ok: true };
+}
+
+// 회원인지 1회 체험 용병인지는 누른 버튼이 아니라 명단 기준
+async function setMemberSession(id, name) {
+  const { data } = await sb.from('members_public').select('is_trial').eq('id', id).maybeSingle();
+  state.user = { role: data?.is_trial ? 'trial' : 'member', id, name };
+  localStorage.setItem('pf_member', JSON.stringify({ id, name }));
 }
 
 // 방문자: 공용 핀(0000)으로 조회 전용 입장. 가입/기록 없음.
@@ -2503,9 +2543,9 @@ async function checkSession() {
   if (stored) {
     try {
       const m = JSON.parse(stored);
-      const { data } = await sb.from('members_public').select('id, name').eq('id', m.id).maybeSingle();
+      const { data } = await sb.from('members_public').select('id, name, is_trial').eq('id', m.id).maybeSingle();
       if (data) {
-        state.user = { role: 'member', id: data.id, name: data.name };
+        state.user = { role: data.is_trial ? 'trial' : 'member', id: data.id, name: data.name };
         return true;
       }
     } catch {}
@@ -2546,7 +2586,10 @@ async function loadAll() {
     allMembers.forEach(m => { m.phone = byId.get(m.id) || null; });
   }
   state.members = allMembers.filter(m => !m.is_candidate);
-  state.candidates = allMembers.filter(m => m.is_candidate);
+  state.candidates = allMembers.filter(m => m.is_candidate && !m.is_trial);
+  state.trials = allMembers.filter(m => m.is_trial);
+  // 보고 있는 사이 회원으로 전환됐으면 바로 회원으로
+  if (isTrialUser() && state.members.some(m => m.id === state.user.id)) state.user.role = 'member';
   state.matches = matches.data || [];
   state.attendance = attendance.data || [];
   state.payments = payments.data || [];
@@ -2673,7 +2716,7 @@ function injuryBadge(m) {
 
 // ========== ACTIONS ==========
 async function actionVote(matchId, memberId, vote) {
-  if (isVisitor()) { alert('방문자는 조회만 가능해요.'); return; }
+  if (isVisitor()) { alert(isTrialUser() ? '1회 체험 용병은 조회만 가능해요.' : '방문자는 조회만 가능해요.'); return; }
   if (state.user?.role === 'member' && state.user.id !== memberId) {
     alert('본인의 참석만 변경할 수 있어요.');
     return;
@@ -2706,7 +2749,7 @@ async function actionRemoveMember(id) {
 
 async function actionUpdateMemberName(id) {
   if (!isAdmin()) { alert('운영자만 수정할 수 있어요.'); return; }
-  const current = state.members.find(m => m.id === id) || state.candidates.find(m => m.id === id);
+  const current = [...state.members, ...state.candidates, ...state.trials].find(m => m.id === id);
   if (!current) return;
   const next = prompt('새 이름을 입력하세요', current.name);
   if (next === null) return;
@@ -2767,6 +2810,31 @@ async function actionRemoveCandidate(id) {
   render();
 }
 
+// 1회 체험 용병 → 회원: 오늘 가입한 것으로 되고 이번 달 회비 미납 목록에 바로 올라감 (15일 이후면 50%)
+async function actionConvertTrial(id) {
+  if (!isAdmin()) { alert('운영자만 가능해요.'); return; }
+  const t = state.trials.find(x => x.id === id);
+  if (!t) return;
+  const month = getCurrentMonth();
+  const joinsToday = { joined: localTodayStr() };
+  const feeText = `${parseInt(month.slice(5), 10)}월 회비 ${feeFor(joinsToday, month).toLocaleString()}원${isHalfFee(joinsToday, month) ? ` (${HALF_FEE_FROM_DAY}일 이후 가입 50%)` : ''}`;
+  if (!confirm(`${t.name} 님을 회원으로 전환할까요?\n${feeText}이 회비 미납 목록에 올라갑니다.`)) return;
+  const { error } = await sb.rpc('convert_trial', { p_id: id, p_pin: localStorage.getItem('pf_admin_pin') || '' });
+  if (error) { alert('실패: ' + error.message); return; }
+  await loadAll();
+  render();
+  setTab('fees');
+}
+
+async function actionRemoveTrial(id) {
+  if (!isAdmin()) { alert('운영자만 가능해요.'); return; }
+  if (!confirm('이 1회 체험 용병을 명단에서 지울까요?')) return;
+  const { error } = await sb.rpc('delete_member', { p_id: id });
+  if (error) { alert('실패: ' + error.message); return; }
+  await loadAll();
+  render();
+}
+
 async function actionToggleInjury(id, nextValue) {
   if (!isAdmin()) { alert('운영자만 가능해요.'); return; }
   const m = state.members.find(x => x.id === id) || state.candidates.find(x => x.id === id);
@@ -2808,7 +2876,7 @@ function formatPositions(arr) {
 }
 
 async function actionUpdateMemberProfile(memberId, foot, positions, skill) {
-  if (isVisitor()) { alert('방문자는 조회만 가능해요.'); return false; }
+  if (isVisitor()) { alert(isTrialUser() ? '1회 체험 용병은 조회만 가능해요.' : '방문자는 조회만 가능해요.'); return false; }
   const { error } = await sb.rpc('update_member_profile', {
     p_id: memberId,
     p_foot: foot || null,
@@ -3006,7 +3074,7 @@ function guestsForMatch(matchId) {
 }
 
 async function actionAddGuest(matchId, name, inviterId) {
-  if (isVisitor()) { alert('방문자는 조회만 가능해요.'); return false; }
+  if (isVisitor()) { alert(isTrialUser() ? '1회 체험 용병은 조회만 가능해요.' : '방문자는 조회만 가능해요.'); return false; }
   const trimmed = (name || '').trim();
   if (!trimmed) { alert('용병 이름을 입력하세요.'); return false; }
   if (trimmed.length > 30) { alert('이름은 30자 이내로 입력하세요.'); return false; }
@@ -3039,7 +3107,7 @@ async function actionAddGuest(matchId, name, inviterId) {
 }
 
 async function actionUpdateGuest(guestId, name) {
-  if (isVisitor()) { alert('방문자는 조회만 가능해요.'); return false; }
+  if (isVisitor()) { alert(isTrialUser() ? '1회 체험 용병은 조회만 가능해요.' : '방문자는 조회만 가능해요.'); return false; }
   const trimmed = (name || '').trim();
   if (!trimmed) { alert('용병 이름을 입력하세요.'); return false; }
   if (trimmed.length > 30) { alert('이름은 30자 이내로 입력하세요.'); return false; }
@@ -3054,7 +3122,7 @@ async function actionUpdateGuest(guestId, name) {
 }
 
 async function actionRemoveGuest(guestId) {
-  if (isVisitor()) { alert('방문자는 조회만 가능해요.'); return; }
+  if (isVisitor()) { alert(isTrialUser() ? '1회 체험 용병은 조회만 가능해요.' : '방문자는 조회만 가능해요.'); return; }
   if (!confirm('이 용병을 삭제할까요?')) return;
   const guestKey = `g:${guestId}`;
   // 짜여 있는 팀에서 같이 제거 (정합성)
@@ -3927,6 +3995,7 @@ function render() {
     ub.innerHTML = `
       <span class="user-name">${state.user.name}</span>
       ${isAdmin() ? '<span class="admin-mark">ADMIN</span>' : ''}
+      ${isTrialUser() ? '<span class="admin-mark">1회 체험</span>' : ''}
       ${DEMO ? '<span class="admin-mark">구경용 · 예시 이름</span>' : '<button class="logout-btn" onclick="logout()">로그아웃</button>'}
     `;
   }
@@ -4848,7 +4917,7 @@ function renderMembers() {
       <div class="section-title">팀원 ${state.members.length}명${state.members.filter(m => m.is_injured).length > 0 ? ` <span style="font-size:12px;color:#ff9999;font-weight:400;">· 🤕 ${state.members.filter(m => m.is_injured).length}명</span>` : ''}</div>
     </div>
 
-    ${!isAdmin() ? `<div class="info-banner" style="margin-bottom:12px;"><strong>📲 입장은 직접</strong>새 팀원이 링크 접속 → 본인 정보 입력 → 자동 등록</div>` : ''}
+    ${!isAdmin() ? `<div class="info-banner" style="margin-bottom:12px;"><strong>📲 입장은 직접</strong>새 팀원이 링크 접속 → '회원 입장하기' → 본인 정보 입력 → 자동 등록</div>` : ''}
 
     ${state.members.length === 0 ? `
       <div class="empty-state">${isAdmin() ? '아직 가입한 팀원이 없어요. 사이트 링크를 공유하면 본인이 직접 가입할 수 있어요.' : '아직 팀원이 등록되지 않았어요'}</div>
@@ -4922,6 +4991,31 @@ function renderMembers() {
         <button class="btn btn-primary add-form-btn" id="confirmAddCandidate">후보 추가</button>
       </div>
     ` : ''}
+
+    <div class="section-header" style="margin-top:24px;">
+      <div class="section-title">⚡ 1회 체험 용병 ${state.trials.length}명 <span style="font-size:12px;color:var(--text-muted);font-weight:400;">(한 달 뒤 자동 삭제)</span></div>
+    </div>
+
+    ${state.trials.length === 0 ? `
+      <div class="empty-state">아직 입장한 1회 체험 용병이 없어요</div>
+    ` : state.trials.map(t => `
+      <div class="member-card">
+        <div class="name-line">
+          <span>${escapeHtml(t.name)}</span>
+          ${state.user?.id === t.id ? '<span class="me-mark">(나)</span>' : ''}
+          ${t.phone ? `<span class="phone-sub">${formatPhone(t.phone)}</span>` : ''}
+          <span class="guest-mark">1회 체험</span>
+        </div>
+        <div class="meta">${t.trial_since || ''} 입장 · ${t.trial_until || ''} 자동 삭제</div>
+        ${isAdmin() ? `
+          <div class="member-card-actions cols-3">
+            <button class="btn btn-primary" data-convert-trial="${t.id}">회원으로 전환</button>
+            <button class="btn" data-rename="${t.id}">✏️ 이름</button>
+            <button class="btn" data-remove-trial="${t.id}">삭제</button>
+          </div>
+        ` : ''}
+      </div>
+    `).join('')}
   `;
 
   // 프로필 수정은 누구나 가능 — admin 체크 전에 바인딩
@@ -4977,6 +5071,20 @@ function renderMembers() {
     });
   });
 
+  document.querySelectorAll('[data-convert-trial]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      haptic();
+      await actionConvertTrial(btn.dataset.convertTrial);
+    });
+  });
+
+  document.querySelectorAll('[data-remove-trial]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      haptic();
+      await actionRemoveTrial(btn.dataset.removeTrial);
+    });
+  });
+
   document.getElementById('confirmAddCandidate')?.addEventListener('click', async () => {
     const name = document.getElementById('newCandidateName').value.trim();
     const phone = document.getElementById('newCandidatePhone').value.trim();
@@ -5018,9 +5126,13 @@ async function showLogin() {
     document.getElementById('setupMode').classList.add('active');
   } else {
     // 일반 로그인 모드
-    document.querySelectorAll('.login-mode').forEach(el => el.classList.remove('active'));
-    document.getElementById('memberMode').classList.add('active');
+    showLoginMode('entryMode');
   }
+}
+
+function showLoginMode(modeId, focusId) {
+  document.querySelectorAll('.login-mode').forEach(el => el.classList.toggle('active', el.id === modeId));
+  if (focusId) setTimeout(() => document.getElementById(focusId)?.focus(), 50);
 }
 
 function hideLogin() {
@@ -5055,24 +5167,28 @@ document.getElementById('loginMemberBtn').addEventListener('click', async () => 
   promptProfileIfMissing();
 });
 
-document.getElementById('toggleAdminLogin').addEventListener('click', () => {
-  document.querySelectorAll('.login-mode').forEach(el => el.classList.remove('active'));
-  document.getElementById('adminMode').classList.add('active');
-  setTimeout(() => document.getElementById('adminPin')?.focus(), 50);
-});
-document.getElementById('toggleMemberLogin').addEventListener('click', () => {
-  document.querySelectorAll('.login-mode').forEach(el => el.classList.remove('active'));
-  document.getElementById('memberMode').classList.add('active');
+document.getElementById('loginTrialBtn').addEventListener('click', async () => {
+  const name = document.getElementById('loginTrialName').value.trim();
+  const phone = document.getElementById('loginTrialPhone').value.replace(/[^0-9]/g, '');
+  if (!name) { alert('이름을 입력하세요.'); return; }
+  if (!/^01[0-9]{8,9}$/.test(phone)) { alert('핸드폰 번호를 정확히 입력하세요.'); return; }
+  const btn = document.getElementById('loginTrialBtn');
+  btn.disabled = true;
+  const result = await loginTrial(name, phone);
+  btn.disabled = false;
+  if (!result.ok) { alert(result.msg); return; }
+  hideLogin();
+  await loadAll();
+  render();
+  promptProfileIfMissing();
 });
 
-document.getElementById('toggleVisitorLogin').addEventListener('click', () => {
-  document.querySelectorAll('.login-mode').forEach(el => el.classList.remove('active'));
-  document.getElementById('visitorMode').classList.add('active');
-  setTimeout(() => document.getElementById('visitorPin')?.focus(), 50);
-});
-document.getElementById('toggleMemberFromVisitor').addEventListener('click', () => {
-  document.querySelectorAll('.login-mode').forEach(el => el.classList.remove('active'));
-  document.getElementById('memberMode').classList.add('active');
+document.getElementById('toggleAdminLogin').addEventListener('click', () => showLoginMode('adminMode', 'adminPin'));
+document.getElementById('toggleVisitorLogin').addEventListener('click', () => showLoginMode('visitorMode', 'visitorPin'));
+document.getElementById('toggleTrialEntry').addEventListener('click', () => showLoginMode('trialMode', 'loginTrialName'));
+document.getElementById('toggleMemberEntry').addEventListener('click', () => showLoginMode('memberMode', 'loginMemberName'));
+document.querySelectorAll('[data-login-back]').forEach(btn => {
+  btn.addEventListener('click', () => showLoginMode('entryMode'));
 });
 document.getElementById('loginVisitorBtn').addEventListener('click', async () => {
   const pin = document.getElementById('visitorPin').value;
@@ -5107,10 +5223,11 @@ document.getElementById('setupAdminBtn').addEventListener('click', async () => {
 });
 
 // 엔터 키로 폼 제출
-['loginMemberPhone', 'adminPin', 'setupPinConfirm', 'visitorPin'].forEach(id => {
+['loginMemberPhone', 'loginTrialPhone', 'adminPin', 'setupPinConfirm', 'visitorPin'].forEach(id => {
   document.getElementById(id)?.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
       const btnId = id === 'loginMemberPhone' ? 'loginMemberBtn'
+                  : id === 'loginTrialPhone' ? 'loginTrialBtn'
                   : id === 'adminPin' ? 'loginAdminBtn'
                   : id === 'visitorPin' ? 'loginVisitorBtn'
                   : 'setupAdminBtn';
