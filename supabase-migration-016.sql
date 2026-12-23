@@ -3,7 +3,7 @@
 --   - members.injured_since date 추가
 --   - set_injured 가 부상 처리 때 날짜 찍고, 해제 때 지움
 --   - members_public 뷰에 injured_since 노출
---   - 이미 부상 중인데 날짜가 없는 팀원은 오늘로 채움(최소 1일째)
+--   - 전부터 부상이던 팀원은 바뀐 날을 모르므로 비워 둠 (화면엔 날짜 없이 "부상 이월")
 -- 맥미니: ~/server/office-db/scripts/mac-psql.sh < supabase-migration-016.sql
 
 set search_path = passfinder;
@@ -11,11 +11,6 @@ set search_path = passfinder;
 begin;
 
 alter table members add column if not exists injured_since date;
-
--- 이미 부상 중인데 시작일이 비었으면 오늘로
-update members
-   set injured_since = (now() at time zone 'Asia/Seoul')::date
- where is_injured = true and injured_since is null;
 
 drop view if exists members_public;
 create view members_public as
