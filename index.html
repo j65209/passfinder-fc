@@ -97,6 +97,7 @@
   }
 
   .brand-text h1 {
+    white-space: nowrap;
     font-family: var(--font-display);
     font-weight: 400;
     font-size: 26px;
@@ -1638,6 +1639,7 @@
     font-size: 11px;
     margin-top: 4px;
     justify-content: flex-end;
+    flex-wrap: wrap;
   }
   .user-badge .user-name {
     font-weight: 700;
@@ -1652,7 +1654,9 @@
     font-size: 9px;
     letter-spacing: 1px;
   }
+  .user-badge-btns { display: inline-flex; gap: 6px; }
   .logout-btn {
+    white-space: nowrap;
     background: transparent;
     border: 1px solid var(--border);
     color: var(--text-muted);
@@ -3996,7 +4000,10 @@ function render() {
       <span class="user-name">${state.user.name}</span>
       ${isAdmin() ? '<span class="admin-mark">ADMIN</span>' : ''}
       ${isTrialUser() ? '<span class="admin-mark">1회 체험</span>' : ''}
-      ${DEMO ? '<span class="admin-mark">구경용 · 예시 이름</span>' : '<button class="logout-btn" onclick="logout()">로그아웃</button>'}
+      <span class="user-badge-btns">
+        ${isAdmin() ? '<button class="logout-btn" id="refreshAllBtn" title="전체 인원 앱 최신화" onclick="refreshEveryone()">새로고침</button>' : ''}
+        ${DEMO ? '<span class="admin-mark">구경용 · 예시 이름</span>' : '<button class="logout-btn" onclick="logout()">로그아웃</button>'}
+      </span>
     `;
   }
 
@@ -5328,6 +5335,55 @@ document.getElementById('setupAdminBtn').addEventListener('click', async () => {
   });
 })();
 
+// ========== 전체 새로고침 ==========
+// 운영자가 [새로고침]을 누르면 app_config 의 app_refresh_at 이 바뀌고, 켜져 있는 모든 앱이 그걸 보고 스스로 새로고침한다
+const REFRESH_CHECK_MS = 20 * 1000;
+let __refreshSeen = null;   // 이 화면이 열릴 때의 값
+let __refreshChecking = false;
+
+async function reloadLatest() {
+  // 브라우저가 10분까지 들고 있는 옛 화면 대신 새 화면을 받아 두고 연다
+  try { await fetch(location.href, { cache: 'reload' }); } catch {}
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  if (state.user && tab) sessionStorage.setItem('pf_tab', tab);
+  location.reload();
+}
+
+async function checkRefresh() {
+  if (DEMO || __refreshChecking || document.hidden) return;
+  __refreshChecking = true;
+  try {
+    const { data, error } = await sb.from('app_config').select('value').eq('key', 'app_refresh_at').maybeSingle();
+    if (error) return;
+    const v = data?.value || '';
+    if (__refreshSeen === null) { __refreshSeen = v; return; }
+    if (v === __refreshSeen) return;
+    // 글을 쓰는 중이거나 프로필 창이 열려 있으면 끝난 뒤에
+    if (document.activeElement?.matches('input, textarea, select') || document.querySelector('.profile-modal')) return;
+    await reloadLatest();
+  } finally {
+    __refreshChecking = false;
+  }
+}
+
+async function refreshEveryone() {
+  if (!isAdmin()) return;
+  haptic();
+  const btn = document.getElementById('refreshAllBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '보내는 중'; }
+  const { error } = await sb.rpc('request_refresh', { p_pin: localStorage.getItem('pf_admin_pin') || '' });
+  if (error) {
+    alert('실패: ' + error.message);
+    if (btn) { btn.disabled = false; btn.textContent = '새로고침'; }
+    return;
+  }
+  await reloadLatest();
+}
+
+checkRefresh();
+setInterval(checkRefresh, REFRESH_CHECK_MS);
+document.addEventListener('visibilitychange', checkRefresh);
+
 // ========== INIT ==========
 async function init() {
   try {
@@ -5336,6 +5392,10 @@ async function init() {
       await loadAll();
       hideLogin();
       render();
+      // 새로고침 전에 보던 탭으로
+      const tab = sessionStorage.getItem('pf_tab');
+      sessionStorage.removeItem('pf_tab');
+      if (tab && tab !== 'overview') setTab(tab);
       promptProfileIfMissing();
     } else {
       await showLogin();
