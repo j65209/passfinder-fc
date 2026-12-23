@@ -2654,6 +2654,23 @@ function getAttendCount(memberId) {
   ).length;
 }
 
+// 부상 시작일(injured_since, YYYY-MM-DD) 기준 "N일째" (시작한 날이 1일째)
+function injuredDays(since) {
+  if (!since) return null;
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' });
+  const a = new Date(String(since).slice(0, 10) + 'T00:00:00Z');
+  const b = new Date(todayStr + 'T00:00:00Z');
+  if (isNaN(a) || isNaN(b)) return null;
+  const d = Math.round((b - a) / 86400000) + 1;
+  return d >= 1 ? d : 1;
+}
+
+// 부상 마크 (칸마다) — 날짜 있으면 "🤕 부상 N일째", 없으면 "🤕 부상 이월"
+function injuryBadge(m) {
+  const days = injuredDays(m.injured_since);
+  return days ? `🤕 부상 ${days}일째` : '🤕 부상 이월';
+}
+
 // ========== ACTIONS ==========
 async function actionVote(matchId, memberId, vote) {
   if (isVisitor()) { alert('방문자는 조회만 가능해요.'); return; }
@@ -4728,7 +4745,7 @@ function renderFees() {
         <div class="row is-injured">
           <div class="row-left">
             <div class="member-info">
-              <div class="name">${escapeHtml(m.name)} <span class="injury-badge">🤕 부상 이월</span></div>
+              <div class="name">${escapeHtml(m.name)} <span class="injury-badge">${injuryBadge(m)}</span></div>
               <div class="meta">이번 달 회비 면제 · 팀원 탭에서 해제 가능</div>
             </div>
           </div>
@@ -4835,7 +4852,7 @@ function renderMembers() {
 
     ${state.members.length === 0 ? `
       <div class="empty-state">${isAdmin() ? '아직 가입한 팀원이 없어요. 사이트 링크를 공유하면 본인이 직접 가입할 수 있어요.' : '아직 팀원이 등록되지 않았어요'}</div>
-    ` : state.members.map(m => {
+    ` : [...state.members.filter(m => !m.is_injured), ...state.members.filter(m => m.is_injured)].map(m => {
       const footLabel = m.dominant_foot ? FOOT_LABELS[m.dominant_foot] : '미설정';
       const levelLabel = Number.isInteger(m.skill_rating) ? `Lv.${m.skill_rating}` : '미설정';
       const posLabel = formatPositions(m.preferred_positions) || '미설정';
@@ -4848,7 +4865,7 @@ function renderMembers() {
             <span>${escapeHtml(m.name)}</span>
             ${state.user?.id === m.id ? '<span class="me-mark">(나)</span>' : ''}
             ${m.phone ? `<span class="phone-sub">${formatPhone(m.phone)}</span>` : ''}
-            ${injured ? '<span class="injury-badge">🤕 부상 이월</span>' : ''}
+            ${injured ? `<span class="injury-badge">${injuryBadge(m)}</span>` : ''}
           </div>
           <span class="attend-badge attend-badge-lg">⚽ ${getAttendCount(m.id)}회</span>
         </div>
