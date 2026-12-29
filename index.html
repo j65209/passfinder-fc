@@ -2726,12 +2726,26 @@ function feeNoticeForToday(text) {
   if (i >= 0) lines.splice(i + 1, 0, line); else lines.push('', line);
   return lines.join('\n');
 }
+// 용병 이름에서 사람 이름만: '1회체험(홍길동)' → '홍길동'. '홍길동 용병1' 은 홍길동이 데려온 다른 사람이라 그대로 둔다
+function guestPersonName(name) {
+  return String(name || '').replace(/1회\s*체험/g, '').replace(/[()（）\s]/g, '');
+}
+// 용병으로 뛴 경기 (2026-12-29 사장님 요청: 1회체험 · 용병으로 뛴 것도 참여 횟수)
+//   - 이름이 똑같은 팀원이 딱 한 명일 때만 그 사람 기록으로 본다 (동명이인이면 세지 않음)
+function guestMatchIds(memberId) {
+  const everyone = [...state.members, ...state.candidates, ...state.trials];
+  const name = guestPersonName(everyone.find(m => m.id === memberId)?.name);
+  if (!name || everyone.filter(m => guestPersonName(m.name) === name).length !== 1) return [];
+  return state.guests.filter(g => guestPersonName(g.name) === name).map(g => g.match_id);
+}
 function getAttendCount(memberId) {
-  // "경기 끝난 후" 기준으로 참석(yes) 합산 (isMatchOver와 동일 규칙)
+  // "경기 끝난 후" 기준으로 참석(yes) + 용병으로 뛴 경기 합산 (isMatchOver와 동일 규칙, 같은 경기는 한 번만)
   const finishedIds = new Set(state.matches.filter(isMatchOver).map(m => m.id));
-  return state.attendance.filter(a =>
-    a.member_id === memberId && a.vote === 'yes' && finishedIds.has(a.match_id)
-  ).length;
+  const played = new Set(state.attendance
+    .filter(a => a.member_id === memberId && a.vote === 'yes')
+    .map(a => a.match_id));
+  guestMatchIds(memberId).forEach(id => played.add(id));
+  return [...played].filter(id => finishedIds.has(id)).length;
 }
 
 // 부상 시작일(injured_since, YYYY-MM-DD) 기준 "N일째" (시작한 날이 1일째)
